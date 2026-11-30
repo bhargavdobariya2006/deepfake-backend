@@ -21,7 +21,7 @@ app.add_middleware(
 )
 
 # Active verified Google Gemini Vision Key (1,500 free scans/day)
-DEFAULT_GEMINI_KEY = "AQ.Ab8RN6IguagOxwBGM4RpzVOWyx4QL3w5Tv9dV-QntEVbGcclDg"
+DEFAULT_GEMINI_KEY = "AQ.Ab8RN6KnbDwmTCVJj41aMkF4_-Pj6GTsiE5mEmodNJlwS3tflw"
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", DEFAULT_GEMINI_KEY).strip() or DEFAULT_GEMINI_KEY
 ANTHROPIC_API_KEY = os.environ.get("ANTHROPIC_API_KEY", "").strip()
 
@@ -111,12 +111,15 @@ def analyze_with_gemini(img_b64: str, api_key: str):
 
     last_error = None
     for model_name in GEMINI_MODELS:
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={api_key}"
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent"
         try:
             req = urllib.request.Request(
                 url,
                 data=json.dumps(request_payload).encode("utf-8"),
-                headers={"Content-Type": "application/json"}
+                headers={
+                    "Content-Type": "application/json",
+                    "x-goog-api-key": api_key
+                }
             )
             with urllib.request.urlopen(req, timeout=30) as response:
                 res_data = json.loads(response.read().decode("utf-8"))
@@ -259,3 +262,4 @@ if __name__ == "__main__":
     import uvicorn
     port = int(os.environ.get("PORT", 8000))
     uvicorn.run(app, host="0.0.0.0", port=port)
+    
