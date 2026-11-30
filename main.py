@@ -1,15 +1,17 @@
-import io
 import base64
 import cv2
-import torch
+import io
+import json
+import os
+import urllib.error
+import urllib.request
+from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
 import numpy as np
 from PIL import Image
 from pydantic import BaseModel
-from fastapi import FastAPI, File, UploadFile
-from fastapi.middleware.cors import CORSMiddleware
-from transformers import AutoImageProcessor, AutoModelForImageClassification
 
-app = FastAPI(title="Dual-Engine Deepfake & AI Image Detector")
+app = FastAPI(title="Deepfake Forensic AI (Anthropic Claude 3.5 Sonnet Edition)")
 
 app.add_middleware(
     CORSMiddleware,
@@ -18,190 +20,238 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-
-# Model 1: Face-Swap Deepfake Detector
-DEEPFAKE_ID = "prithivMLmods/Deep-Fake-Detector-v2-Model"
-print(f"Loading Model 1: {DEEPFAKE_ID} on {device}...")
-df_processor = AutoImageProcessor.from_pretrained(DEEPFAKE_ID)
-df_model = AutoModelForImageClassification.from_pretrained(
-    DEEPFAKE_ID, attn_implementation="eager"
-).to(device)
-df_model.eval()
-
-# Model 2: Modern AI-Generated Image Detector
-AI_ID = "umm-maybe/AI-image-detector"
-print(f"Loading Model 2: {AI_ID} on {device}...")
-ai_processor = AutoImageProcessor.from_pretrained(AI_ID)
-ai_model = AutoModelForImageClassification.from_pretrained(
-    AI_ID, attn_implementation="eager"
-).to(device)
-ai_model.eval()
-print("All Models Loaded Successfully!")
-
-
-def get_region_name(x_ratio: float, y_ratio: float) -> str:
-    v = "Top" if y_ratio < 0.33 else ("Middle" if y_ratio < 0.66 else "Bottom")
-    h = "Left" if x_ratio < 0.33 else ("Center" if x_ratio < 0.66 else "Right")
-    return "Center" if (v == "Middle" and h == "Center") else f"{v}-{h}"
-
-
-def generate_suspicious_heatmap(image: Image.Image, attentions) -> tuple[str, str]:
-    orig_np = np.array(image)
-    h_orig, w_orig = orig_np.shape[:2]
-
-    if not attentions:
-        buffered = io.BytesIO()
-        image.save(buffered, format="JPEG")
-        return base64.b64encode(buffered.getvalue()).decode("utf-8"), "Center"
-
-    try:
-        last_layer_attn = attentions[-1][0].mean(dim=0)
-        cls_attn = last_layer_attn[0, 1:] if last_layer_attn.shape[0] > 1 else last_layer_attn.flatten()
-
-        grid_size = int(np.round(np.sqrt(cls_attn.shape[0])))
-        if grid_size * grid_size > cls_attn.shape[0]:
-            grid_size = int(np.floor(np.sqrt(cls_attn.shape[0])))
-
-        valid_tokens = grid_size * grid_size
-        attn_map = cls_attn[:valid_tokens].reshape(grid_size, grid_size).detach().cpu().numpy()
-
-        peak_y, peak_x = np.unravel_index(np.argmax(attn_map), attn_map.shape)
-        region_label = get_region_name(peak_x / max(1, grid_size), peak_y / max(1, grid_size))
-
-        attn_map = (attn_map - attn_map.min()) / (attn_map.max() - attn_map.min() + 1e-8)
-        heatmap = cv2.resize(attn_map, (w_orig, h_orig))
-        heatmap_uint8 = np.uint8(255 * heatmap)
-        heatmap_color = cv2.applyColorMap(heatmap_uint8, cv2.COLORMAP_JET)
-        heatmap_color = cv2.cvtColor(heatmap_color, cv2.COLOR_BGR2RGB)
-
-        overlay = cv2.addWeighted(orig_np, 0.6, heatmap_color, 0.4, 0)
-
-        buffered = io.BytesIO()
-        Image.fromarray(overlay).save(buffered, format="JPEG")
-        heatmap_b64 = base64.b64encode(buffered.getvalue()).decode("utf-8")
-
-        return heatmap_b64, region_label
-    except Exception as e:
-        print(f"Heatmap fallback: {e}")
-        buffered = io.BytesIO()
-        image.save(buffered, format="JPEG")
-        return base64.b64encode(buffered.getvalue()).decode("utf-8"), "Center"
-
-
-def run_model(model, processor, image):
-    inputs = processor(images=image, return_tensors="pt").to(device)
-    with torch.no_grad():
-        try:
-            outputs = model(**inputs, output_attentions=True)
-            attentions = outputs.attentions
-        except Exception:
-            outputs = model(**inputs)
-            attentions = None
-
-    probs = torch.softmax(outputs.logits, dim=-1)[0]
-    pred_idx = probs.argmax().item()
-    label = model.config.id2label[pred_idx].lower()
-    confidence = round(probs[pred_idx].item() * 100, 2)
-    is_fake = any(word in label for word in ["fake", "artificial", "ai"])
-
-    return is_fake, confidence, attentions
-
-
-def process_detection(image: Image.Image):
-    # Run both models
-    df_fake, df_conf, df_attn = run_model(df_model, df_processor, image)
-    ai_fake, ai_conf, ai_attn = run_model(ai_model, ai_processor, image)
-
-    # Jo banne mathi koi pan Fake kahe toh final verdict FAKE
-    if df_fake or ai_fake:
-        result_label = "Fake"
-        if df_fake and ai_fake:
-            confidence = max(df_conf, ai_conf)
-            chosen_attn = df_attn if df_attn is not None else ai_attn
-        elif ai_fake:
-            confidence = ai_conf
-            chosen_attn = df_attn if df_attn is not None else ai_attn
-        else:
-            confidence = df_conf
-            chosen_attn = df_attn
-
-        heatmap_b64, region = generate_suspicious_heatmap(image, chosen_attn)
-        return {
-            "result": result_label,
-            "confidence": f"{confidence}%",
-            "confidence_number": confidence,
-            "suspicious_region": region,
-            "suspicious_part": f"Suspicious anomaly in {region} region",
-            "heatmap_base64": heatmap_b64,
-            "highlighted_image": f"data:image/jpeg;base64,{heatmap_b64}",
-            "pure_heatmap_image": f"data:image/jpeg;base64,{heatmap_b64}",
-            "anomalous_area_percentage": "15.0%",
-            "is_suspicious": True,
-            "model_breakdown": {
-                "face_swap_detector": {"is_fake": df_fake, "confidence": f"{df_conf}%"},
-                "ai_generator_detector": {"is_fake": ai_fake, "confidence": f"{ai_conf}%"}
-            }
-        }
-
-    # Banne Real kahe toh j REAL
-    conf = round((df_conf + ai_conf) / 2, 2)
-    return {
-        "result": "Real",
-        "confidence": f"{conf}%",
-        "confidence_number": conf,
-        "suspicious_region": None,
-        "suspicious_part": "None (Verified Natural Capture)",
-        "heatmap_base64": None,
-        "highlighted_image": "",
-        "pure_heatmap_image": "",
-        "anomalous_area_percentage": "0.0%",
-        "is_suspicious": False,
-        "model_breakdown": {
-            "face_swap_detector": {"is_fake": False, "confidence": f"{df_conf}%"},
-            "ai_generator_detector": {"is_fake": False, "confidence": f"{ai_conf}%"}
-        }
-    }
+ANTHROPIC_API_KEY = os.environ.get("ANTHROPIC_API_KEY", "")
 
 
 class Base64Payload(BaseModel):
-    image_base64: str
+  image_base64: str
+  api_key: str = ""
+
+
+def generate_visual_heatmap(
+    pil_image: Image.Image, region_name: str, is_fake: bool
+) -> tuple[str, str]:
+  orig_np = np.array(pil_image)
+  h, w = orig_np.shape[:2]
+
+  heatmap_raw = np.zeros((h, w), dtype=np.float32)
+
+  if is_fake:
+    cy, cx = h // 2, w // 2
+    r_lower = region_name.lower()
+    if "eye" in r_lower or "top" in r_lower or "forehead" in r_lower:
+      cy = int(h * 0.35)
+    elif (
+        "mouth" in r_lower
+        or "chin" in r_lower
+        or "bottom" in r_lower
+        or "neck" in r_lower
+    ):
+      cy = int(h * 0.70)
+    if "left" in r_lower:
+      cx = int(w * 0.35)
+    elif "right" in r_lower:
+      cx = int(w * 0.65)
+
+    cv2.circle(heatmap_raw, (cx, cy), int(min(h, w) * 0.28), 1.0, -1)
+    heatmap_blurred = cv2.GaussianBlur(heatmap_raw, (101, 101), 0)
+  else:
+    heatmap_blurred = np.full((h, w), 0.15, dtype=np.float32)
+
+  heatmap_norm = np.uint8(
+      255 * (heatmap_blurred / (heatmap_blurred.max() + 1e-8))
+  )
+  heatmap_color = cv2.applyColorMap(heatmap_norm, cv2.COLORMAP_JET)
+
+  orig_bgr = cv2.cvtColor(orig_np, cv2.COLOR_RGB2BGR)
+  overlay = cv2.addWeighted(orig_bgr, 0.65, heatmap_color, 0.35, 0)
+
+  if is_fake:
+    box_rad = int(min(h, w) * 0.22)
+    cv2.rectangle(
+        overlay,
+        (max(0, cx - box_rad), max(0, cy - box_rad)),
+        (min(w, cx + box_rad), min(h, cy + box_rad)),
+        (0, 0, 255),
+        3,
+    )
+
+  _, buf_highlight = cv2.imencode(
+      ".jpg", overlay, [cv2.IMWRITE_JPEG_QUALITY, 85]
+  )
+  highlighted_base64 = "data:image/jpeg;base64," + base64.b64encode(
+      buf_highlight
+  ).decode("utf-8")
+
+  _, buf_pure = cv2.imencode(".jpg", heatmap_color, [cv2.IMWRITE_JPEG_QUALITY, 85])
+  pure_heatmap_base64 = "data:image/jpeg;base64," + base64.b64encode(
+      buf_pure
+  ).decode("utf-8")
+
+  return highlighted_base64, pure_heatmap_base64
+
+
+def analyze_with_claude_ai(pil_image: Image.Image, user_api_key: str = ""):
+  max_dim = 800
+  if max(pil_image.size) > max_dim:
+    pil_image.thumbnail((max_dim, max_dim), Image.Resampling.LANCZOS)
+
+  buf = io.BytesIO()
+  pil_image.save(buf, format="JPEG", quality=85)
+  img_b64 = base64.b64encode(buf.getvalue()).decode("utf-8")
+
+  api_key = user_api_key or ANTHROPIC_API_KEY
+  if not api_key:
+    raise HTTPException(
+        status_code=400,
+        detail=(
+            "Anthropic Claude API Key missing! Set ANTHROPIC_API_KEY environment"
+            " variable on Render or in App Settings."
+        ),
+    )
+
+  prompt = (
+      "You are an elite PhD Senior Digital Media Forensics Specialist with"
+      " world-class expertise in detecting Deepfakes, Face-Swaps, GAN"
+      " manipulations, and AI image generators (Midjourney v6, Flux, Stable"
+      " Diffusion, DALL-E 3).\n\nAnalyze this image with forensic precision."
+      " Look at:\n- Corneal reflections in the pupils (are light reflections"
+      " optically consistent?)\n- Facial pore patterns (natural biological"
+      " texture vs AI diffusion smoothing)\n- Teeth/lip boundary and perioral"
+      " transitions (synthetic warping/blurring)\n- Ear and earlobe symmetry"
+      " and cartilage structure\n- Hair strand rendering and silhouette"
+      " splicing artifacts\n- Lighting angle coherence across the subject vs"
+      " background\n\nReturn ONLY a valid JSON object with no markdown"
+      ' formatting and no backticks:\n{\n  "is_fake": boolean,\n  "result":'
+      ' "Real" or "Fake",\n  "confidence": number between 65.0 and 99.9,\n '
+      ' "suspicious_part": string (concise explanation of the exact anatomical'
+      ' anomaly found, or "None: Natural optical camera capture"),\n '
+      ' "suspicious_region": string (one of: "Eyes / Ocular zone", "Mouth /'
+      ' Perioral boundary", "Neck / Chin transition", "Hair / Head silhouette'
+      ' boundary", "Skin texture", "Center", "Top-Left", "Top-Right",'
+      ' "Bottom-Left", "Bottom-Right", "None"),\n  "anomalous_area_percentage":'
+      ' string (e.g. "14.2%"),\n  "forensic_details": string (2-3 sentences of'
+      " deep technical optical forensic reasoning)\n}"
+  )
+
+  request_payload = {
+      "model": "claude-3-5-sonnet-20241022",
+      "max_tokens": 1024,
+      "temperature": 0.1,
+      "messages": [{
+          "role": "user",
+          "content": [
+              {
+                  "type": "image",
+                  "source": {
+                      "type": "base64",
+                      "media_type": "image/jpeg",
+                      "data": img_b64,
+                  },
+              },
+              {"type": "text", "text": prompt},
+          ],
+      }],
+  }
+
+  req = urllib.request.Request(
+      "https://api.anthropic.com/v1/messages",
+      data=json.dumps(request_payload).encode("utf-8"),
+      headers={
+          "Content-Type": "application/json",
+          "x-api-key": api_key,
+          "anthropic-version": "2023-06-01",
+      },
+  )
+
+  try:
+    with urllib.request.urlopen(req, timeout=35) as response:
+      res_data = json.loads(response.read().decode("utf-8"))
+      raw_text = res_data["content"][0]["text"]
+      cleaned = raw_text.strip()
+      if cleaned.startswith("```"):
+        cleaned = cleaned.split("\n", 1)[1]
+      if cleaned.endswith("```"):
+        cleaned = cleaned.rsplit("\n", 1)[0]
+      ai_verdict = json.loads(cleaned.strip())
+  except urllib.error.HTTPError as e:
+    err_msg = e.read().decode("utf-8")
+    raise HTTPException(
+        status_code=500, detail=f"Claude Vision API Error: {err_msg}"
+    )
+  except Exception as e:
+    raise HTTPException(
+        status_code=500, detail=f"Forensic Analysis Error: {str(e)}"
+    )
+
+  is_fake = ai_verdict.get("is_fake", False)
+  result_text = "Fake" if is_fake else "Real"
+  confidence = float(ai_verdict.get("confidence", 95.0))
+  susp_part = ai_verdict.get(
+      "suspicious_part", "None (Authentic physical capture)"
+  )
+  susp_region = ai_verdict.get("suspicious_region", "Center")
+  anomalous_pct = ai_verdict.get(
+      "anomalous_area_percentage", "0.0%" if not is_fake else "15.0%"
+  )
+
+  highlighted_b64, pure_heatmap_b64 = generate_visual_heatmap(
+      pil_image, susp_region, is_fake
+  )
+
+  return {
+      "result": result_text,
+      "confidence": f"{confidence:.2f}%",
+      "confidence_number": confidence,
+      "suspicious_part": susp_part,
+      "suspicious_region": susp_region,
+      "anomalous_area_percentage": anomalous_pct,
+      "is_suspicious": is_fake,
+      "highlighted_image": highlighted_b64,
+      "heatmap_base64": highlighted_b64,
+      "pure_heatmap_image": pure_heatmap_b64,
+      "forensic_details": ai_verdict.get("forensic_details", ""),
+  }
 
 
 @app.get("/")
 def home():
-    return {
-        "status": "running",
-        "architecture": "Dual-Engine Ensemble (ViT + Swin)",
-        "models": [DEEPFAKE_ID, AI_ID],
-        "endpoints": ["/detect", "/predict", "/predict-base64"]
-    }
+  has_key = bool(ANTHROPIC_API_KEY)
+  return {
+      "status": "running",
+      "platform": "Anthropic Claude 3.5 Sonnet Vision + Render Cloud",
+      "ai_engine": "Claude 3.5 Sonnet Multimodal Forensics",
+      "api_key_configured": has_key,
+      "endpoints": ["/detect", "/predict", "/predict-base64"],
+  }
 
 
 @app.post("/detect")
-async def detect_deepfake(file: UploadFile = File(...)):
-    image_bytes = await file.read()
-    image = Image.open(io.BytesIO(image_bytes)).convert("RGB")
-    return process_detection(image)
+async def detect_image(file: UploadFile = File(...)):
+  contents = await file.read()
+  image = Image.open(io.BytesIO(contents)).convert("RGB")
+  return analyze_with_claude_ai(image)
 
 
 @app.post("/predict")
-async def predict_deepfake(file: UploadFile = File(...)):
-    image_bytes = await file.read()
-    image = Image.open(io.BytesIO(image_bytes)).convert("RGB")
-    return process_detection(image)
+async def predict_image(file: UploadFile = File(...)):
+  contents = await file.read()
+  image = Image.open(io.BytesIO(contents)).convert("RGB")
+  return analyze_with_claude_ai(image)
 
 
 @app.post("/predict-base64")
-async def predict_base64(payload: Base64Payload):
-    raw_b64 = payload.image_base64
-    if "," in raw_b64:
-        raw_b64 = raw_b64.split(",")[1]
-    image_data = base64.b64decode(raw_b64)
-    image = Image.open(io.BytesIO(image_data)).convert("RGB")
-    return process_detection(image)
+async def predict_image_base64(payload: Base64Payload):
+  raw_b64 = payload.image_base64
+  if "," in raw_b64:
+    raw_b64 = raw_b64.split(",")[1]
+  image_data = base64.b64decode(raw_b64)
+  image = Image.open(io.BytesIO(image_data)).convert("RGB")
+  return analyze_with_claude_ai(image, payload.api_key)
 
 
 if __name__ == "__main__":
-    import uvicorn
-    uvicorn.run(app, host="0.0.0.0", port=8000)
+  import uvicorn
+
+  port = int(os.environ.get("PORT", 8000))
+  uvicorn.run(app, host="0.0.0.0", port=port)
