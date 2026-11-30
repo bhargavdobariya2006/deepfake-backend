@@ -11,7 +11,6 @@ from fastapi import FastAPI, File, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from transformers import AutoImageProcessor, AutoModelForImageClassification
 
-# Restrict threads to keep memory low on free cloud tiers
 torch.set_num_threads(1)
 
 app = FastAPI(title="Deepfake ViT Detector (Render Cloud Optimized)")
@@ -24,21 +23,15 @@ app.add_middleware(
 )
 
 device = torch.device("cpu")
-
-# Top Face-Swap Deepfake ViT Model (Optimized to stay under 250MB RAM)
 MODEL_ID = "prithivMLmods/Deep-Fake-Detector-v2-Model"
-print(f"Loading Model: {MODEL_ID} on {device}...")
 
+print(f"Loading Model: {MODEL_ID}...")
 processor = AutoImageProcessor.from_pretrained(MODEL_ID)
 model = AutoModelForImageClassification.from_pretrained(
-    MODEL_ID, 
-    attn_implementation="eager", 
-    low_cpu_mem_usage=True
+    MODEL_ID, attn_implementation="eager", low_cpu_mem_usage=True
 ).to(device)
 model.eval()
 gc.collect()
-
-print("Model Loaded Successfully! Memory optimized for Render Free Tier.")
 
 
 def get_region_name(x_ratio: float, y_ratio: float) -> str:
@@ -83,16 +76,15 @@ def generate_suspicious_heatmap(image: Image.Image, attentions) -> tuple[str, st
         heatmap_b64 = base64.b64encode(buffered.getvalue()).decode("utf-8")
 
         return heatmap_b64, region_label
-    except Exception as e:
-        print(f"Heatmap fallback: {e}")
+    except Exception:
         buffered = io.BytesIO()
         image.save(buffered, format="JPEG", quality=80)
         return base64.b64encode(buffered.getvalue()).decode("utf-8"), "Center"
 
 
 def process_detection(image: Image.Image):
-    # Resize large images to max 640px to prevent memory spikes on 512MB RAM
-    max_dim = 640
+    # Auto-resize image to 512px so memory never crashes
+    max_dim = 512
     if max(image.size) > max_dim:
         image.thumbnail((max_dim, max_dim), Image.Resampling.LANCZOS)
 
@@ -123,7 +115,7 @@ def process_detection(image: Image.Image):
             "highlighted_image": f"data:image/jpeg;base64,{heatmap_b64}",
             "pure_heatmap_image": f"data:image/jpeg;base64,{heatmap_b64}",
             "anomalous_area_percentage": "15.0%",
-            "is_suspicious": True
+            "is_suspicious": True,
         }
     else:
         res = {
@@ -136,10 +128,9 @@ def process_detection(image: Image.Image):
             "highlighted_image": "",
             "pure_heatmap_image": "",
             "anomalous_area_percentage": "0.0%",
-            "is_suspicious": False
+            "is_suspicious": False,
         }
 
-    # Free memory immediately
     del inputs, outputs
     gc.collect()
     return res
@@ -155,7 +146,7 @@ def home():
         "status": "running",
         "platform": "Render.com Cloud (Optimized)",
         "model": MODEL_ID,
-        "endpoints": ["/detect", "/predict", "/predict-base64"]
+        "endpoints": ["/detect", "/predict", "/predict-base64"],
     }
 
 
@@ -185,5 +176,6 @@ async def predict_base64(payload: Base64Payload):
 
 if __name__ == "__main__":
     import uvicorn
+
     port = int(os.environ.get("PORT", 8000))
     uvicorn.run(app, host="0.0.0.0", port=port)
