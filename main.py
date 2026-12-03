@@ -1,12 +1,12 @@
 import io
+import os
 import base64
 import cv2
-import torch
+import requests
 import numpy as np
-from PIL import Image
-from fastapi import FastAPI, File, UploadFile
+from PIL import Image, ImageChops
+from fastapi import FastAPI, File, UploadFile, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from transformers import AutoImageProcessor, SiglipForImageClassification
 
 app = FastAPI()
 
@@ -17,13 +17,8 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-MODEL_ID = "prithivMLmods/deepfake-detector-model-v1"
-processor = AutoImageProcessor.from_pretrained(MODEL_ID)
-model = SiglipForImageClassification.from_pretrained(MODEL_ID)
-model.eval()
-
-# Sir na screenshot pramane label mapping
-ID2LABEL = {0: "Fake", 1: "Real"}
+SIGHTENGINE_USER = os.getenv("SIGHTENGINE_API_USER", "")
+SIGHTENGINE_SECRET = os.getenv("SIGHTENGINE_API_SECRET", "")
 
 
 def get_region_name(x_ratio: float, y_ratio: float) -> str:
@@ -32,62 +27,88 @@ def get_region_name(x_ratio: float, y_ratio: float) -> str:
     return "Center" if (v == "Middle" and h == "Center") else f"{v}-{h}"
 
 
-def generate_siglip_heatmap(image: Image.Image, inputs) -> tuple[str, str]:
-    """SigLIP vision patches mathi suspicious region ane heatmap banave che."""
-    with torch.no_grad():
-        vision_out = model.vision_model(pixel_values=inputs["pixel_values"])
-        # Shape: (1, num_patches, hidden_dim)
-        patch_tokens = vision_out.last_hidden_state[0]
-        patch_scores = patch_tokens.norm(dim=-1).cpu().numpy()
+def generate_ela_heatmap(image: Image.Image) -> tuple[str, str]:
+    """Error Level Analysis (ELA) thi suspicious region ane heatmap banave che."""
+    buf = io.BytesIO()
+    image.save(buf, format="JPEG", quality=90)
+    buf.seek(0)
+    resaved = Image.open(buf).convert("RGB")
 
-    grid_size = int(np.sqrt(patch_scores.shape[0]))
-    attn_map = patch_scores[: grid_size * grid_size].reshape(grid_size, grid_size)
+    diff = ImageChops.difference(image, resaved)
+    diff_np = np.array(diff, dtype=np.float32)
+    gray = cv2.cvtColor(diff_np, cv2.COLOR_RGB2GRAY)
 
-    # Peak suspicious region
-    peak_y, peak_x = np.unravel_index(np.argmax(attn_map), attn_map.shape)
-    region_label = get_region_name(peak_x / grid_size, peak_y / grid_size)
+    # Smooth & normalize
+    blur = cv2.GaussianBlur(gray, (21, 21), 0)
+    norm = (blur - blur.min()) / (blur.max() - blur.min() + 1e-8)
 
-    # Normalize & resize heatmap
-    attn_map = (attn_map - attn_map.min()) / (attn_map.max() - attn_map.min() + 1e-8)
-    orig_np = np.array(image)
-    heatmap = cv2.resize(attn_map, (orig_np.shape[1], orig_np.shape[0]))
-    heatmap_uint8 = np.uint8(255 * heatmap)
+    # Peak suspicious point
+    peak_y, peak_x = np.unravel_index(np.argmax(norm), norm.shape)
+    region_label = get_region_name(peak_x / norm.shape[1], peak_y / norm.shape[0])
+
+    # Heatmap overlay
+    heatmap_uint8 = np.uint8(255 * norm)
     heatmap_color = cv2.applyColorMap(heatmap_uint8, cv2.COLORMAP_JET)
     heatmap_color = cv2.cvtColor(heatmap_color, cv2.COLOR_BGR2RGB)
 
+    orig_np = np.array(image)
     overlay = cv2.addWeighted(orig_np, 0.6, heatmap_color, 0.4, 0)
 
-    buffered = io.BytesIO()
-    Image.fromarray(overlay).save(buffered, format="JPEG")
-    heatmap_b64 = base64.b64encode(buffered.getvalue()).decode("utf-8")
+    out_buf = io.BytesIO()
+    Image.fromarray(overlay).save(out_buf, format="JPEG")
+    heatmap_b64 = base64.b64encode(out_buf.getvalue()).decode("utf-8")
 
     return heatmap_b64, region_label
 
 
+@app.get("/")
+def health_check():
+    return {"status": "ok", "engine": "Sightengine + ELA"}
+
+
 @app.post("/detect")
 async def detect_deepfake(file: UploadFile = File(...)):
+    if not SIGHTENGINE_USER or not SIGHTENGINE_SECRET:
+        raise HTTPException(status_code=500, detail="Sightengine API keys missing on server.")
+
     image_bytes = await file.read()
     image = Image.open(io.BytesIO(image_bytes)).convert("RGB")
 
-    inputs = processor(images=image, return_tensors="pt")
-    with torch.no_grad():
-        outputs = model(**inputs)
-        probs = torch.nn.functional.softmax(outputs.logits, dim=1)[0]
+    # Sightengine API call (checks both AI-generated & Deepfake)
+    res = requests.post(
+        "https://api.sightengine.com/1.0/check.json",
+        files={"media": (file.filename or "image.jpg", image_bytes, file.content_type or "image/jpeg")},
+        data={
+            "models": "genai,deepfake",
+            "api_user": SIGHTENGINE_USER,
+            "api_secret": SIGHTENGINE_SECRET,
+        },
+        timeout=30,
+    )
 
-    pred_idx = probs.argmax().item()
-    result_label = ID2LABEL.get(pred_idx, "Real")
-    confidence = round(probs[pred_idx].item() * 100, 2)
+    if res.status_code != 200:
+        raise HTTPException(status_code=502, detail=f"Sightengine error: {res.text}")
 
-    response = {
-        "result": result_label,
-        "confidence": confidence,
+    data = res.json()
+    type_scores = data.get("type", {})
+    ai_score = float(type_scores.get("ai_generated", 0.0))
+    df_score = float(type_scores.get("deepfake", 0.0))
+
+    fake_prob = max(ai_score, df_score)
+    is_fake = fake_prob >= 0.5
+
+    if is_fake:
+        heatmap_b64, region = generate_ela_heatmap(image)
+        return {
+            "result": "Fake",
+            "confidence": round(fake_prob * 100, 2),
+            "suspicious_region": region,
+            "heatmap_base64": heatmap_b64,
+        }
+
+    return {
+        "result": "Real",
+        "confidence": round((1.0 - fake_prob) * 100, 2),
         "suspicious_region": None,
         "heatmap_base64": None,
     }
-
-    if result_label == "Fake":
-        heatmap_b64, region = generate_siglip_heatmap(image, inputs)
-        response["suspicious_region"] = region
-        response["heatmap_base64"] = heatmap_b64
-
-    return response
