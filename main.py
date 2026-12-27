@@ -91,7 +91,6 @@ def analyze_with_walter(pil_image: Image.Image):
         data=body,
         headers={
             "X-API-Key": WALTER_API_KEY,
-            "Authorization": f"Bearer {WALTER_API_KEY}",
             "Content-Type": f"multipart/form-data; boundary={boundary}",
             "User-Agent": "Mozilla/5.0",
         },
@@ -156,4 +155,3 @@ if __name__ == "__main__":
     import uvicorn
     port = int(os.environ.get("PORT", 8000))
     uvicorn.run(app, host="0.0.0.0", port=port)
-
