@@ -21,10 +21,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-WALTER_API_KEY = os.environ.get(
-    "WALTER_API_KEY",
-    "wltr_RdI1j-vTQ_rjOy0DpClBn7RFYL1SjvE36w9pi_ETd8U",
-).strip()
+WALTER_API_KEY = os.environ.get("WALTER_API_KEY", "").strip() or "wltr_RdI1j-vTQ_rjOy0DpClBn7RFYL1SjvE36w9pi_ETd8U"
 
 
 class Base64Payload(BaseModel):
