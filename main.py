@@ -21,7 +21,8 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-WALTER_API_KEY = os.environ.get("WALTER_API_KEY", "").strip() or "wltr_RdI1j-vTQ_rjOy0DpClBn7RFYL1SjvE36w9pi_ETd8U"
+SIGHTENGINE_USER = os.environ.get("SIGHTENGINE_USER", "").strip() or "528834696"
+SIGHTENGINE_SECRET = os.environ.get("SIGHTENGINE_SECRET", "").strip() or "WrVKW3jijN5RU9R85kmbYyQwqXkWpRs6"
 
 
 class Base64Payload(BaseModel):
@@ -80,33 +81,41 @@ def analyze_with_walter(pil_image: Image.Image):
     img_bytes = buf.getvalue()
 
     boundary = uuid.uuid4().hex
-    body = (
-        f"--{boundary}\r\n"
-        f'Content-Disposition: form-data; name="file"; filename="image.jpg"\r\n'
-        f"Content-Type: image/jpeg\r\n\r\n"
-    ).encode("utf-8") + img_bytes + f"\r\n--{boundary}--\r\n".encode("utf-8")
+    fields = {
+        "models": "deepfake,genai",
+        "api_user": SIGHTENGINE_USER,
+        "api_secret": SIGHTENGINE_SECRET,
+    }
+    parts = []
+    for k, v in fields.items():
+        parts.append(
+            f'--{boundary}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode("utf-8")
+        )
+    parts.append(
+        f'--{boundary}\r\nContent-Disposition: form-data; name="media"; filename="image.jpg"\r\nContent-Type: image/jpeg\r\n\r\n'.encode("utf-8")
+    )
+    parts.append(img_bytes)
+    parts.append(f"\r\n--{boundary}--\r\n".encode("utf-8"))
+    body = b"".join(parts)
 
     req = urllib.request.Request(
-        "https://developer-portal.walterwrites.ai/api/image-detector/predict/",
+        "https://api.sightengine.com/1.0/check.json",
         data=body,
-        headers={
-            "X-API-Key": WALTER_API_KEY,
-            "Content-Type": f"multipart/form-data; boundary={boundary}",
-            "User-Agent": "Mozilla/5.0",
-        },
+        headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
     )
     try:
         with urllib.request.urlopen(req, timeout=25) as res:
             data = json.loads(res.read().decode("utf-8"))
     except urllib.error.HTTPError as e:
-        raise HTTPException(status_code=500, detail=f"Walter AI Error: {e.read().decode('utf-8')}")
+        raise HTTPException(status_code=500, detail=f"Sightengine Error: {e.read().decode('utf-8')}")
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Detection Error: {str(e)}")
 
-    pred = str(data.get("prediction", "real")).lower()
-    is_fake = pred in ("fake", "inpainting", "ai", "synthetic")
+    t = data.get("type", {})
+    fake_score = max(float(t.get("deepfake", 0.0)), float(t.get("ai_generated", 0.0)))
+    is_fake = fake_score >= 0.5
     result_text = "Fake" if is_fake else "Real"
-    confidence = round(float(data.get("confidence", 0.9)) * 100, 2)
+    confidence = round((fake_score if is_fake else (1.0 - fake_score)) * 100, 2)
 
     highlighted_b64, pure_b64 = generate_visual_heatmap(pil_image, is_fake, confidence)
 
