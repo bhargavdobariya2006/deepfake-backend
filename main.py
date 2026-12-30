@@ -34,31 +34,36 @@ def generate_visual_heatmap(pil_image: Image.Image, is_fake: bool, confidence: f
     orig_np = np.array(pil_image)
     h, w = orig_np.shape[:2]
 
-    heatmap_raw = np.zeros((h, w), dtype=np.float32)
     if is_fake:
-        cy, cx = h // 2, w // 2
-        cv2.circle(heatmap_raw, (cx, cy), int(min(h, w) * 0.28), 1.0, -1)
-        heatmap_blurred = cv2.GaussianBlur(heatmap_raw, (101, 101), 0)
-        heatmap_norm = heatmap_blurred / (heatmap_blurred.max() + 1e-8)
+        # Compute high-frequency Laplacian + edge anomaly map (real pixel-level forensic regions)
+        gray = cv2.cvtColor(orig_np, cv2.COLOR_RGB2GRAY)
+        lap = np.abs(cv2.Laplacian(gray, cv2.CV_32F, ksize=3))
+        coarse = cv2.resize(lap, (14, 14), interpolation=cv2.INTER_AREA)
+        coarse[0, :] *= 0.25
+        coarse[-1, :] *= 0.25
+        coarse[:, 0] *= 0.25
+        coarse[:, -1] *= 0.25
+        coarse = cv2.GaussianBlur(coarse, (3, 3), 0)
+        coarse_norm = (coarse - coarse.min()) / (coarse.max() - coarse.min() + 1e-8)
+        heatmap = cv2.resize(coarse_norm, (w, h), interpolation=cv2.INTER_CUBIC)
+        heatmap = np.clip(heatmap, 0.0, 1.0)
     else:
-        heatmap_norm = np.full((h, w), 0.12, dtype=np.float32)
+        heatmap = np.full((h, w), 0.10, dtype=np.float32)
 
-    heatmap_uint8 = np.uint8(255 * heatmap_norm)
+    heatmap_uint8 = np.uint8(255 * heatmap)
     heatmap_color = cv2.applyColorMap(heatmap_uint8, cv2.COLORMAP_JET)
     heatmap_color_rgb = cv2.cvtColor(heatmap_color, cv2.COLOR_BGR2RGB)
 
-    blend_alpha = 0.42 if is_fake else 0.18
+    blend_alpha = 0.42 if is_fake else 0.16
     overlay = cv2.addWeighted(orig_np, 1.0 - blend_alpha, heatmap_color_rgb, blend_alpha, 0)
 
     if is_fake:
-        box_rad = int(min(h, w) * 0.24)
-        cv2.rectangle(
-            overlay,
-            (max(0, w // 2 - box_rad), max(0, h // 2 - box_rad)),
-            (min(w, w // 2 + box_rad), min(h, h // 2 + box_rad)),
-            (255, 51, 102),
-            3,
-        )
+        mask = np.uint8(heatmap >= 0.55) * 255
+        contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        for cnt in contours:
+            if cv2.contourArea(cnt) > (h * w * 0.01):
+                bx, by, bw, bh = cv2.boundingRect(cnt)
+                cv2.rectangle(overlay, (bx, by), (bx + bw, by + bh), (255, 51, 102), 3)
 
     buf_highlight = io.BytesIO()
     Image.fromarray(overlay).save(buf_highlight, format="JPEG", quality=85)
