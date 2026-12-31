@@ -150,93 +150,105 @@ def home():
 
 @app.get("/verified", response_class=HTMLResponse)
 def email_verified():
-    return """
-    <!DOCTYPE html>
-    <html lang="en">
-    <head>
-      <meta charset="UTF-8" />
-      <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-      <title>VD-AI | Email Verified</title>
-      <style>
-        body {
-          margin: 0;
-          min-height: 100vh;
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          background: #0A0E1A;
-          color: #FFFFFF;
-          font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-          padding: 20px;
-        }
-        .card {
-          max-width: 400px;
-          width: 100%;
-          background: #0D1526;
-          border: 1px solid #1E293B;
-          border-radius: 20px;
-          padding: 36px 24px;
-          text-align: center;
-          box-shadow: 0 0 40px rgba(0, 240, 255, 0.12);
-        }
-        .logo {
-          width: 72px;
-          height: 72px;
-          margin: 0 auto 14px;
-          border-radius: 50%;
-          background: #121F3D;
-          border: 2px solid #00F0FF;
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          font-size: 28px;
-          color: #00F0FF;
-          font-weight: 900;
-        }
-        .brand {
-          color: #00F0FF;
-          font-weight: 900;
-          letter-spacing: 3px;
-          font-size: 16px;
-          margin-bottom: 24px;
-        }
-        .check {
-          width: 56px;
-          height: 56px;
-          margin: 0 auto 16px;
-          border-radius: 50%;
-          background: rgba(0, 230, 118, 0.15);
-          border: 2px solid #00E676;
-          color: #00E676;
-          font-size: 28px;
-          line-height: 52px;
-        }
-        h1 { margin: 0 0 10px; font-size: 24px; }
-        p { color: #94A3B8; font-size: 14px; line-height: 1.6; margin: 0 0 24px; }
-        .btn {
-          display: inline-block;
-          background: #00F0FF;
-          color: #000000;
-          font-weight: 800;
-          text-decoration: none;
-          padding: 12px 28px;
-          border-radius: 12px;
-          font-size: 14px;
-        }
-      </style>
-    </head>
-    <body>
-      <div class="card">
-        <div class="logo">VD</div>
-        <div class="brand">VD-AI</div>
-        <div class="check">✓</div>
-        <h1>Email Verified!</h1>
-        <p>Thank you for verifying your account.<br/>You can now return to the <strong>VD-AI</strong> app and login.</p>
-        <a class="btn" href="vdai://login">Back to Login</a>
-      </div>
-    </body>
-    </html>
-    """
+    return """<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>VD-AI | Email Verified</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <style>
+        body { font-family: 'Inter', sans-serif; background: radial-gradient(circle at 50% 35%, #0c1829 0%, #060b14 65%, #04070d 100%); color: #ffffff; overflow-x: hidden; }
+        .ambient-glow { position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); width: min(90vw, 520px); height: min(90vw, 520px); background: radial-gradient(circle, rgba(34, 211, 238, 0.14) 0%, rgba(59, 130, 246, 0.05) 45%, transparent 72%); filter: blur(45px); pointer-events: none; z-index: 0; }
+        .glass-card { background: rgba(13, 22, 38, 0.86); backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px); border: 1px solid rgba(34, 211, 238, 0.18); box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.65), 0 0 40px rgba(34, 211, 238, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.05); animation: cardFadeUp 0.7s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
+        @keyframes cardFadeUp { from { opacity: 0; transform: translateY(20px) scale(0.98); } to { opacity: 1; transform: translateY(0) scale(1); } }
+        .ring-spin-slow { transform-origin: center; animation: spinCW 22s linear infinite; }
+        .ring-spin-reverse { transform-origin: center; animation: spinCCW 16s linear infinite; }
+        .aperture-pulse { transform-origin: center; animation: softPulse 4s ease-in-out infinite; }
+        @keyframes spinCW { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+        @keyframes spinCCW { from { transform: rotate(360deg); } to { transform: rotate(0deg); } }
+        @keyframes softPulse { 0%, 100% { opacity: 0.92; filter: drop-shadow(0 0 6px rgba(34, 211, 238, 0.55)); } 50% { opacity: 1; filter: drop-shadow(0 0 12px rgba(34, 211, 238, 0.85)); } }
+        .check-circle-glow { box-shadow: 0 0 24px rgba(16, 185, 129, 0.32), inset 0 0 14px rgba(16, 185, 129, 0.16); }
+        .check-path { stroke-dasharray: 48; stroke-dashoffset: 48; animation: drawCheck 0.65s ease-out 0.35s forwards; }
+        @keyframes drawCheck { to { stroke-dashoffset: 0; } }
+        .pulse-ring { animation: pulseOut 2.2s cubic-bezier(0.215, 0.61, 0.355, 1) infinite; }
+        @keyframes pulseOut { 0% { transform: scale(0.95); opacity: 0.7; } 100% { transform: scale(1.42); opacity: 0; } }
+        .btn-cyan { background: linear-gradient(135deg, #22d3ee 0%, #0ea5e9 100%); box-shadow: 0 8px 24px -6px rgba(34, 211, 238, 0.45); transition: all 0.25s ease; }
+        .btn-cyan:hover { transform: translateY(-2px); box-shadow: 0 12px 28px -4px rgba(34, 211, 238, 0.65); }
+    </style>
+</head>
+<body class="min-h-screen flex items-center justify-center p-4 sm:p-6 relative">
+    <canvas id="particle-canvas" class="fixed inset-0 w-full h-full pointer-events-none z-0"></canvas>
+    <div class="ambient-glow"></div>
+    <main class="glass-card relative z-10 w-full max-w-sm sm:max-w-md rounded-3xl px-6 py-10 sm:px-10 sm:py-12 text-center">
+        <div class="flex justify-center mb-4">
+            <div class="relative w-32 h-32 sm:w-36 sm:h-36 flex items-center justify-center">
+                <svg viewBox="0 0 200 200" class="w-full h-full" xmlns="http://www.w3.org/2000/svg" aria-label="VD-AI Logo">
+                    <circle cx="100" cy="100" r="90" fill="none" stroke="#3b82f6" stroke-width="2" stroke-dasharray="5 9" stroke-linecap="round" opacity="0.7" class="ring-spin-slow" />
+                    <circle cx="100" cy="100" r="76" fill="none" stroke="#22d3ee" stroke-width="2.5" stroke-dasharray="24 18 10 18 32 16" stroke-linecap="round" opacity="0.88" class="ring-spin-reverse" />
+                    <circle cx="100" cy="100" r="63" fill="none" stroke="#475569" stroke-width="1.8" opacity="0.55" />
+                    <circle cx="100" cy="100" r="50" fill="#091324" stroke="#3b82f6" stroke-width="3" />
+                    <g class="aperture-pulse" fill="none" stroke="#22d3ee" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round">
+                        <circle cx="100" cy="100" r="24" />
+                        <line x1="100" y1="76" x2="88" y2="96" />
+                        <line x1="120.8" y1="88" x2="96.8" y2="88" />
+                        <line x1="120.8" y1="112" x2="108.8" y2="92" />
+                        <line x1="100" y1="124" x2="112" y2="104" />
+                        <line x1="79.2" y1="112" x2="103.2" y2="112" />
+                        <line x1="79.2" y1="88" x2="91.2" y2="108" />
+                    </g>
+                </svg>
+            </div>
+        </div>
+        <h2 class="text-2xl sm:text-3xl font-extrabold tracking-[0.22em] text-slate-100 pl-[0.22em]">VD - AI</h2>
+        <p class="mt-1.5 text-[11px] sm:text-xs font-semibold tracking-[0.26em] text-cyan-400 uppercase">See Beyond The Pixels</p>
+        <div class="w-16 h-px bg-gradient-to-r from-transparent via-cyan-400/40 to-transparent mx-auto my-7"></div>
+        <div class="flex justify-center mb-6">
+            <div class="relative w-16 h-16 flex items-center justify-center">
+                <span class="pulse-ring absolute inset-0 rounded-full border-2 border-emerald-400/50"></span>
+                <div class="check-circle-glow relative w-16 h-16 rounded-full bg-emerald-500/10 border-2 border-emerald-400 flex items-center justify-center">
+                    <svg class="w-8 h-8 text-emerald-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path class="check-path" d="M5 13l4 4L19 7" /></svg>
+                </div>
+            </div>
+        </div>
+        <h1 class="text-2xl sm:text-[28px] font-bold text-white tracking-tight">Email Verified!</h1>
+        <p class="mt-3 text-sm sm:text-[15px] text-slate-300/90 leading-relaxed max-w-xs mx-auto">Thank you for verifying your account. You can now return to the <span class="font-semibold text-white">VD-AI</span> app and login.</p>
+        <div class="mt-8">
+            <a href="vdai://login" id="login-btn" class="btn-cyan inline-flex items-center justify-center w-full py-3.5 px-6 rounded-xl text-slate-950 font-bold text-sm sm:text-base tracking-wide">Back to Login</a>
+        </div>
+        <div class="mt-7 flex items-center justify-center gap-1.5 text-xs text-slate-400/80">
+            <svg class="w-3.5 h-3.5 text-cyan-400/80" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>
+            <span>Secured by VD-AI</span>
+        </div>
+    </main>
+    <script>
+        (function () {
+            const canvas = document.getElementById('particle-canvas');
+            const ctx = canvas.getContext('2d');
+            let particles = [], width, height;
+            function resize() { width = canvas.width = window.innerWidth; height = canvas.height = window.innerHeight; }
+            function createParticles() {
+                const count = Math.min(36, Math.floor((width * height) / 28000));
+                particles = Array.from({ length: count }, () => ({ x: Math.random() * width, y: Math.random() * height, r: Math.random() * 1.8 + 0.6, vx: (Math.random() - 0.5) * 0.28, vy: (Math.random() - 0.5) * 0.28, alpha: Math.random() * 0.45 + 0.15 }));
+            }
+            function draw() {
+                ctx.clearRect(0, 0, width, height);
+                for (const p of particles) {
+                    p.x += p.vx; p.y += p.vy;
+                    if (p.x < 0) p.x = width; if (p.x > width) p.x = 0; if (p.y < 0) p.y = height; if (p.y > height) p.y = 0;
+                    ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2); ctx.fillStyle = `rgba(34, 211, 238, ${p.alpha})`; ctx.fill();
+                }
+                requestAnimationFrame(draw);
+            }
+            window.addEventListener('resize', () => { resize(); createParticles(); });
+            window.addEventListener('load', () => { resize(); createParticles(); draw(); });
+        })();
+    </script>
+</body>
+</html>"""
 
 
 @app.post("/detect")
