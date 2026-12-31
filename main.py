@@ -212,7 +212,17 @@ def email_verified():
           line-height: 52px;
         }
         h1 { margin: 0 0 10px; font-size: 24px; }
-        p { color: #94A3B8; font-size: 14px; line-height: 1.6; margin: 0; }
+        p { color: #94A3B8; font-size: 14px; line-height: 1.6; margin: 0 0 24px; }
+        .btn {
+          display: inline-block;
+          background: #00F0FF;
+          color: #000000;
+          font-weight: 800;
+          text-decoration: none;
+          padding: 12px 28px;
+          border-radius: 12px;
+          font-size: 14px;
+        }
       </style>
     </head>
     <body>
@@ -222,6 +232,7 @@ def email_verified():
         <div class="check">✓</div>
         <h1>Email Verified!</h1>
         <p>Thank you for verifying your account.<br/>You can now return to the <strong>VD-AI</strong> app and login.</p>
+        <a class="btn" href="vdai://login">Back to Login</a>
       </div>
     </body>
     </html>
