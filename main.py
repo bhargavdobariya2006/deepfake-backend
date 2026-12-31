@@ -9,6 +9,7 @@ from PIL import Image
 from pydantic import BaseModel
 from fastapi import FastAPI, File, UploadFile, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import HTMLResponse
 import urllib.request
 import urllib.error
 
@@ -143,8 +144,88 @@ def home():
     return {
         "status": "running",
         "engine": "TruthLens Cloud (Walter AI Image Detector)",
-        "endpoints": ["/detect", "/predict", "/predict-base64"],
+        "endpoints": ["/detect", "/predict", "/predict-base64", "/verified"],
     }
+
+
+@app.get("/verified", response_class=HTMLResponse)
+def email_verified():
+    return """
+    <!DOCTYPE html>
+    <html lang="en">
+    <head>
+      <meta charset="UTF-8" />
+      <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+      <title>VD-AI | Email Verified</title>
+      <style>
+        body {
+          margin: 0;
+          min-height: 100vh;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          background: #0A0E1A;
+          color: #FFFFFF;
+          font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+          padding: 20px;
+        }
+        .card {
+          max-width: 400px;
+          width: 100%;
+          background: #0D1526;
+          border: 1px solid #1E293B;
+          border-radius: 20px;
+          padding: 36px 24px;
+          text-align: center;
+          box-shadow: 0 0 40px rgba(0, 240, 255, 0.12);
+        }
+        .logo {
+          width: 72px;
+          height: 72px;
+          margin: 0 auto 14px;
+          border-radius: 50%;
+          background: #121F3D;
+          border: 2px solid #00F0FF;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          font-size: 28px;
+          color: #00F0FF;
+          font-weight: 900;
+        }
+        .brand {
+          color: #00F0FF;
+          font-weight: 900;
+          letter-spacing: 3px;
+          font-size: 16px;
+          margin-bottom: 24px;
+        }
+        .check {
+          width: 56px;
+          height: 56px;
+          margin: 0 auto 16px;
+          border-radius: 50%;
+          background: rgba(0, 230, 118, 0.15);
+          border: 2px solid #00E676;
+          color: #00E676;
+          font-size: 28px;
+          line-height: 52px;
+        }
+        h1 { margin: 0 0 10px; font-size: 24px; }
+        p { color: #94A3B8; font-size: 14px; line-height: 1.6; margin: 0; }
+      </style>
+    </head>
+    <body>
+      <div class="card">
+        <div class="logo">VD</div>
+        <div class="brand">VD-AI</div>
+        <div class="check">✓</div>
+        <h1>Email Verified!</h1>
+        <p>Thank you for verifying your account.<br/>You can now return to the <strong>VD-AI</strong> app and login.</p>
+      </div>
+    </body>
+    </html>
+    """
 
 
 @app.post("/detect")
